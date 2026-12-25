@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Карта Москвы, Балашихи и Подмосковья</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0;font-family:Arial,sans-serif}#map{height:100%;width:100%;background:#e8e8e8}
+.panel{position:absolute;z-index:1000;top:12px;left:58px;width:min(350px,calc(100vw - 80px));max-height:calc(100vh - 24px);overflow:auto;background:#fff;padding:14px;border-radius:12px;box-shadow:0 2px 14px #0003}
+h1{font-size:18px;margin:0 0 8px}.muted{color:#666;font-size:12px;line-height:1.4}
+input,select,button{width:100%;padding:10px;margin:5px 0;border:1px solid #ccc;border-radius:8px;font-size:14px}
+button{background:#1769aa;color:#fff;border:0;cursor:pointer;font-weight:600}button.secondary{background:#eee;color:#222}button.danger{background:#b83232}
+.row{display:flex;gap:7px}.row>*{flex:1;min-width:0}.checks{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:9px 0;font-size:13px}.checks label{display:flex;align-items:center;gap:5px}.checks input{width:auto;margin:0}
+#status{font-size:12px;color:#555;margin:6px 0}.marker-list{font-size:13px}.marker-item{display:flex;gap:6px;align-items:center;padding:6px 0;border-top:1px solid #eee}.marker-item span{flex:1;overflow-wrap:anywhere}.marker-item button{width:auto;padding:6px 8px;margin:0}
+.leaflet-popup-content input{width:100%}.leaflet-control-attribution{font-size:10px}
+@media(max-width:600px){.panel{left:10px;top:10px;width:calc(100vw - 20px);max-height:48vh} }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<section class="panel">
+  <h1>КАРТА УРБЕКСА</h1>
+  <input id="search" placeholder="Найти улицу, дом или место…">
+  <button id="find">Найти на карте</button>v>
+  <div class="row">
+    <button id="addMode"></button>
+    <button class="secondary" id="cancel"></button>
+  </div>
+  <select id="markerColor">
+    <option value="#e53935">Красная</option><option value="#1976d2">Синяя</option>
+    <option value="#2e7d32">Зелёная</option><option value="#8e24aa">Фиолетовая</option>
+    <option value="#f9a825">Жёлтая</option>
+  </select>
+  <div id="status">Нажми «Добавить метку», затем выбери место на карте.</div>
+  <h1 style="font-size:15px;margin-top:12px">Мои метки</h1>
+  <div id="markerList" class="marker-list">Пока меток нет.</div>
+  <div class="row">
+    <button class="secondary" id="export">Выгрузить КЛЮЧ</button>
+    <button class="secondary" id="import">Импорт КЛЮЧА</button>
+  </div>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+</section>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map',{preferCanvas:true}).setView([55.78,37.72],9);
+// Esri's public raster street basemap avoids the OSM standard tile-server 403 shown in the screenshot.
+const street=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{
+  minZoom:2,maxZoom:19,maxNativeZoom:19,keepBuffer:3,
+  attribution:'Sources: Esri, HERE, Garmin, Intermap, increment P Corp., GEBCO, USGS, FAO, NPS, NRCAN, GeoBase, IGN, Kadaster NL, Ordnance Survey, Esri Japan, METI, Esri China (Hong Kong), © OpenStreetMap contributors, GIS User Community'
+}).addTo(map);
+const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{
+  minZoom:2,maxZoom:19,maxNativeZoom:19,keepBuffer:3,
+  attribution:'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community'
+});
+L.control.layers({'Подробная карта':street,'Спутник':satellite},null,{collapsed:true}).addTo(map);
+street.on('tileerror',()=>{document.getElementById('status').textContent='Не удалось загрузить часть тайлов карты. Проверь интернет или переключись на спутник.'});
+satellite.on('tileerror',()=>{document.getElementById('status').textContent='Не удалось загрузить спутниковые тайлы. Переключись на подробную карту.'});
+let markers=[],adding=false;
+const saved=()=>{try{return JSON.parse(localStorage.getItem('moscow_map_markers')||'[]')}catch{return []}};
+function icon(color){return L.divIcon({className:'',html:`<div style="width:20px;height:20px;background:${color};border:3px solid white;border-radius:50%;box-shadow:0 1px 5px #333"></div>`,iconSize:[20,20],iconAnchor:[10,10]})}
+function persist(){localStorage.setItem('moscow_map_markers',JSON.stringify(markers.map(m=>m.data)));renderList()}
+function addMarker(lat,lng,name,color,id=crypto.randomUUID()){
+ const data={id,lat,lng,name:name||'Метка',color:color||'#e53935'};
+ const marker=L.marker([lat,lng],{icon:icon(data.color),draggable:true}).addTo(map);
+ marker.data=data; marker.bindPopup(`<b>${escapeHtml(data.name)}</b><br><small>${lat.toFixed(5)}, ${lng.toFixed(5)}</small><br><button onclick="renameMarker('${id}')">Переименовать</button> <button onclick="deleteMarker('${id}')">Удалить</button>`);
+ marker.on('dragend',()=>{const p=marker.getLatLng();marker.data.lat=p.lat;marker.data.lng=p.lng;persist()});
+ markers.push(marker);persist();return marker;
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function renderList(){const el=document.getElementById('markerList');el.innerHTML='';if(!markers.length){el.textContent='Пока меток нет.';return}
+ markers.forEach(m=>{const d=m.data,row=document.createElement('div');row.className='marker-item';const label=document.createElement('span');label.textContent='● '+d.name;label.style.color=d.color;const go=document.createElement('button');go.textContent='Показать';go.onclick=()=>{map.setView([d.lat,d.lng],16);m.openPopup()};const del=document.createElement('button');del.textContent='×';del.className='danger';del.onclick=()=>deleteMarker(d.id);row.append(label,go,del);el.append(row)})}
+function deleteMarker(id){const m=markers.find(x=>x.data.id===id);if(m){map.removeLayer(m);markers=markers.filter(x=>x!==m);persist()}}
+function renameMarker(id){const m=markers.find(x=>x.data.id===id);if(!m)return;const n=prompt('Новое название метки:',m.data.name);if(n&&n.trim()){m.data.name=n.trim();m.setPopupContent(`<b>${escapeHtml(m.data.name)}</b><br><small>${m.data.lat.toFixed(5)}, ${m.data.lng.toFixed(5)}</small><br><button onclick="renameMarker('${id}')">Переименовать</button> <button onclick="deleteMarker('${id}')">Удалить</button>`);persist()}}
+window.deleteMarker=deleteMarker;window.renameMarker=renameMarker;
+saved().forEach(d=>addMarker(d.lat,d.lng,d.name,d.color,d.id));
+document.getElementById('addMode').onclick=()=>{adding=true;document.getElementById('status').textContent='Режим добавления: кликни по нужному месту на карте.';map.getContainer().style.cursor='crosshair'};
+document.getElementById('cancel').onclick=()=>{adding=false;document.getElementById('status').textContent='Режим добавления выключен.';map.getContainer().style.cursor=''};
+map.on('click',e=>{if(!adding)return;addMarker(e.latlng.lat,e.latlng.lng,document.getElementById('markerName').value.trim()||'Метка',document.getElementById('markerColor').value);adding=false;map.getContainer().style.cursor='';document.getElementById('status').textContent='Метка добавлена. Её можно перетаскивать.'});
+document.getElementById('find').onclick=async()=>{const q=document.getElementById('search').value.trim();if(!q)return;document.getElementById('status').textContent='Ищу…';try{const url='https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ru&q='+encodeURIComponent(q+' Москва Московская область');const r=await fetch(url,{headers:{'Accept-Language':'ru'}});const a=await r.json();if(!a.length)throw Error('Ничего не найдено');map.setView([+a[0].lat,+a[0].lon],16);L.popup().setLatLng([+a[0].lat,+a[0].lon]).setContent(escapeHtml(a[0].display_name)).openOn(map);document.getElementById('status').textContent='Найдено: '+a[0].display_name}catch(e){document.getElementById('status').textContent='Не удалось найти место. Попробуй указать адрес точнее.'}};
+document.getElementById('search').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('find').click()});
+document.getElementById('export').onclick=()=>{const blob=new Blob([JSON.stringify(markers.map(m=>m.data),null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='key.json';a.click();URL.revokeObjectURL(a.href)};
+document.getElementById('import').onclick=()=>document.getElementById('file').click();
+document.getElementById('file').onchange=async e=>{try{const data=JSON.parse(await e.target.files[0].text());if(!Array.isArray(data))throw Error();markers.forEach(m=>map.removeLayer(m));markers=[];data.forEach(d=>addMarker(+d.lat,+d.lng,String(d.name||'Метка'),d.color||'#e53935',d.id||crypto.randomUUID()));persist();document.getElementById('status').textContent='Метки импортированы.'}catch{document.getElementById('status').textContent='Ошибка файла JSON.'}};
+</script>
+</body></html>
